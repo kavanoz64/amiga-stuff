@@ -7,6 +7,8 @@ name: Release
 
 jobs:
   build:
+    permissions:
+      contents: write
     env:
       BINUTILS_RELEASE: 2.34
       GCC_RELEASE: 9.3.0
@@ -20,6 +22,11 @@ jobs:
       id: vars
       run: |
         echo "ver=$(echo ${{ github.ref }} | sed -e's#.*testkit-v##')" >> $GITHUB_OUTPUT
+
+    - name: Python (amitools needs >= 3.11)
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
 
     - name: Dependency packages
       run: |
@@ -82,7 +89,7 @@ jobs:
         tag: ${{ github.ref }}
         token: ${{ secrets.GITHUB_TOKEN }}
         name: "Amiga Test Kit ${{ steps.vars.outputs.ver }}"
-        body: "[**Download Amiga Test Kit ${{ steps.vars.outputs.ver }}**](https://github.com/keirf/amiga-stuff/releases/download/testkit-v${{ steps.vars.outputs.ver }}/AmigaTestKit-${{ steps.vars.outputs.ver }}.zip)"
+        body: "[**Download Amiga Test Kit ${{ steps.vars.outputs.ver }}**](https://github.com/${{ github.repository }}/releases/download/testkit-v${{ steps.vars.outputs.ver }}/AmigaTestKit-${{ steps.vars.outputs.ver }}.zip)"
         draft: false
         prerelease: false
         artifacts: testkit/AmigaTestKit-${{ steps.vars.outputs.ver }}.zip

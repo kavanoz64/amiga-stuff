@@ -3,6 +3,18 @@
 ** Keir Fraser <keir.xen@gmail.com>
 ************************************
 
+** v1.21-kvnz64.1 - 9 December 2026 (kavanoz64 fork, unofficial)
+ - Includes upstream changes since v1.21
+ - Keyboard menu navigation: Up/Down, Return/Enter, Esc
+   - Selection remembered per screen; mouse still works
+ - memory: Configurable address step (F7/F8/F9) on all memory tests
+ - battclock: RTC reset year is the build year
+ - battclock: Shift+F1-F6 decreases fields on RTC Set page
+ - audio: Volume control 0-64 (default 64)
+ - cia: Fix crash on entering CIA/Chipset page
+ - cia: Fix NTSC Agnus detection; show PAL/NTSC
+ - cia: Fix SDMAC-02/-04/ReSDMAC and Ramsey detection (A3000)
+
 ** v1.21 - 11 November 2023
  - Video test cards for CRT maintenance
 
