@@ -202,15 +202,13 @@ void serparcheck(void);
 static uint8_t nr_menu_options;
 static struct menu_option {
     uint8_t x1, x2, y, c;
+    uint8_t adj; /* value adjuster ("$5~ ...$"): not a navigation target */
 } *active_menu_option, menu_option[12]; /* sorted by y, then x1. */
 
-/* Keyboard menu navigation state. Up/Down select among F-key options in key
- * order; Right/Return activate; Left = ESC (except on the main menu). The
- * mouse takes over the highlight only when it moves. */
-#define K_UP     0x4c
-#define K_DOWN   0x4d
-#define K_RIGHT  0x4e
-#define K_LEFT   0x4f
+/* Keyboard menu navigation state. Up/Down select among F-key menu items
+ * (not value adjusters) in key order; Return/Enter activate. Left/Right are
+ * left to individual screens (value changes). The mouse takes over the
+ * highlight only when it moves. */
 #define K_ENTER  0x43 /* numeric keypad */
 #define K_RETURN 0x44
 volatile uint8_t menu_nav_disable;
@@ -218,7 +216,6 @@ static volatile uint8_t nav_pending; /* nav key awaiting INT_SOFT */
 static volatile uint8_t sel_key;     /* selected option's key, 0 = top */
 static volatile uint8_t mouse_mode;  /* highlight follows mouse pointer */
 static volatile uint8_t mouse_resync; /* ignore movement before new screen */
-static uint8_t in_mainmenu;
 static volatile uint8_t act_pending; /* F-key pressed, for selection memory */
 
 /* Selection memory. Screens are identified by a hash of their title (the
@@ -907,6 +904,9 @@ void print_line(const struct char_row *r)
             char s[20];
 
             _m.c = *p++;
+            _m.adj = (*p == '~');
+            if (_m.adj)
+                p++;
             _m.x1 = _x;
             _m.y = _y;
 
@@ -1027,7 +1027,6 @@ static void mainmenu(void)
     keycode_buffer = 0;
     /* Highlight the item we last came back from. */
     sel_key = K_F1 + last_choice;
-    in_mainmenu = 1;
 
     sprintf(s, "Amiga Test Kit %s - by Keir Fraser", version);
     centre_string(s, 44, ' ');
@@ -1083,7 +1082,6 @@ redo_hz:
         }
     }
 
-    in_mainmenu = 0;
     last_choice = i;
     clear_whole_screen();
     keycode_buffer = 0;
@@ -1110,12 +1108,7 @@ static void c_CIAA_IRQ(struct c_exception_frame *frame)
         key = keyboard_IRQ();
         if (!menu_nav_disable) {
             switch (key) {
-            case K_LEFT:
-                /* Left = ESC (up one menu), except on the main menu where
-                 * ESC toggles 50/60Hz. */
-                key = keycode_buffer = in_mainmenu ? 0 : K_ESC;
-                break;
-            case K_UP: case K_DOWN: case K_RIGHT: case K_ENTER: case K_RETURN:
+            case K_UP: case K_DOWN: case K_ENTER: case K_RETURN:
                 /* Handled in INT_SOFT, where menu state is consistent. */
                 nav_pending = key;
                 keycode_buffer = 0;
@@ -1212,9 +1205,10 @@ static void c_VBLANK_IRQ(struct c_exception_frame *frame)
     IRQ_RESET(INT_VBLANK);
 }
 
-static bool_t is_fkey(uint8_t c)
+/* Navigable menu item: an F-key option that is not a value adjuster. */
+static bool_t is_nav(const struct menu_option *m)
 {
-    return (c >= K_F1) && (c <= K_F10);
+    return (m->c >= K_F1) && (m->c <= K_F10) && !m->adj;
 }
 
 /* Option with key @c, or else the F-key option with the lowest key. */
@@ -1223,12 +1217,20 @@ static struct menu_option *find_key_option(uint8_t c)
     struct menu_option *m, *best = NULL;
     uint16_t i;
     for (i = 0, m = menu_option; i < nr_menu_options; i++, m++) {
+        if (!is_nav(m))
+            continue;
         if (m->c == c)
             return m;
-        if (is_fkey(m->c) && (!best || (m->c < best->c)))
+        if (!best || (m->c < best->c))
             best = m;
     }
     return best;
+}
+
+uint8_t menu_selected_key(void)
+{
+    struct menu_option *m = find_key_option(sel_key);
+    return m ? m->c : 0;
 }
 
 /* F-key option with the next higher (@up=0) or lower (@up=1) key than @c,
@@ -1238,7 +1240,7 @@ static struct menu_option *step_key_option(uint8_t c, bool_t up)
     struct menu_option *m, *next = NULL, *wrap = NULL;
     uint16_t i;
     for (i = 0, m = menu_option; i < nr_menu_options; i++, m++) {
-        if (!is_fkey(m->c))
+        if (!is_nav(m))
             continue;
         if (up ? (m->c < c) && (!next || (m->c > next->c))
             : (m->c > c) && (!next || (m->c < next->c)))
@@ -1314,13 +1316,13 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
     /* Keyboard navigation hands the highlight back to the keyboard,
      * starting from whatever is highlighted now. */
     if (nav) {
-        if (mouse_mode && am && is_fkey(am->c))
+        if (mouse_mode && am && is_nav(am))
             sel_key = am->c;
         mouse_mode = 0;
     }
 
     if (mouse_mode) {
-        if (m && is_fkey(m->c))
+        if (m && is_nav(m))
             sel_key = m->c;
     } else {
         km = find_key_option(sel_key);
@@ -1331,14 +1333,14 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
             sel_key = km->c;
         }
         m = km;
-        if (m && ((nav == K_RIGHT) || (nav == K_RETURN) || (nav == K_ENTER))) {
+        if (m && ((nav == K_RETURN) || (nav == K_ENTER))) {
             keycode_buffer = m->c;
             note_activation(m->c);
         }
     }
 
-    /* A directly pressed F-key that is a menu option on this screen becomes
-     * the selection. */
+    /* A directly pressed F-key that is a menu item on this screen becomes
+     * the selection (value adjusters leave it alone). */
     if (act_pending) {
         uint8_t k = act_pending;
         act_pending = 0;
@@ -1378,7 +1380,7 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
         /* A click acts on the option under the pointer, not on the
          * keyboard selection; the mouse takes the highlight back. */
         mouse_mode = 1;
-        if (is_fkey(mm->c)) {
+        if (is_nav(mm)) {
             sel_key = mm->c;
             note_activation(mm->c);
         }

@@ -405,7 +405,7 @@ static void battclock_set_time(
     struct bc *bc, struct time *t, struct char_row *r)
 {
     char *s = (char *)r->s;
-    uint8_t key;
+    uint8_t key, held;
     unsigned int i, j;
 
     r->x = 10;
@@ -427,6 +427,9 @@ static void battclock_set_time(
     r->y++;
     sprintf(s, "Hold Shift with F1-F6 to decrease");
     print_line(r);
+    r->y++;
+    sprintf(s, "Up/Down select, Left/Right -/+");
+    print_line(r);
 
     r->x = 7;
     r->y = 5;
@@ -443,12 +446,22 @@ static void battclock_set_time(
 
             if (do_exit || (key == K_ESC))
                 goto out;
-        } while ((key < K_F1) || (key > K_F6));
+        } while (((key < K_F1) || (key > K_F6))
+                 && (key != K_LEFT) && (key != K_RIGHT));
+
+        /* Left/Right change the highlighted field. */
+        held = key;
+        if ((key == K_LEFT) || (key == K_RIGHT)) {
+            key = menu_selected_key();
+            if ((key < K_F1) || (key > K_F6))
+                continue;
+        }
 
         i = 0;
         do {
-            /* Shift (either) held: step values down instead of up. */
-            bool_t dec = key_pressed[0x60] || key_pressed[0x61];
+            /* Left: down, Right: up. F-keys: down if Shift (either) held. */
+            bool_t dec = (held == K_LEFT) || ((held != K_RIGHT)
+                && (key_pressed[0x60] || key_pressed[0x61]));
             switch (key) {
             case K_F1: /* Month */
                 t->mon = step_field(t->mon, 0, 11, dec);
@@ -475,15 +488,15 @@ static void battclock_set_time(
             print_line(r);
 
             j = (i == 0) ? 500 : (i < 5) ? 100 : 50;
-            while (--j && !do_exit && key_pressed[key])
+            while (--j && !do_exit && key_pressed[held])
                 delay_ms(1);
             i++;
 
-        } while (key_pressed[key] && !do_exit);
+        } while (key_pressed[held] && !do_exit);
     }
 
 out:
-    clear_text_rows(7, 5);
+    clear_text_rows(7, 6);
 }
 
 void battclock_test(void)

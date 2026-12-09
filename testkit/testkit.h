@@ -92,6 +92,12 @@ extern volatile uint8_t key_pressed[128];
 /* Keyboard menu navigation (Up/Down/Right/Return/Left). Non-zero disables it,
  * for screens that use those keys themselves. */
 extern volatile uint8_t menu_nav_disable;
+/* Key of the highlighted menu item (keyboard or mouse), or 0. */
+uint8_t menu_selected_key(void);
+#define K_UP    0x4c
+#define K_DOWN  0x4d
+#define K_RIGHT 0x4e
+#define K_LEFT  0x4f
 
 /* Keycodes used for menu navigation. */
 enum {

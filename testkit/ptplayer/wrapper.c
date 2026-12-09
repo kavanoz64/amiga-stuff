@@ -56,6 +56,15 @@ asm (
     "    rts                     \n"
     );
 
+/* ATK: Master volume 0-64 applied to all music channels. */
+void mt_mastervol(unsigned int vol);
+asm (
+    "mt_mastervol:\n"
+    "    move.l 4(%sp),%d0       \n"
+    "    jbsr   _mt_mastervol    \n"
+    "    rts                     \n"
+    );
+
 void mt_disablemask(unsigned int mask);
 asm (
     "mt_disablemask:\n"

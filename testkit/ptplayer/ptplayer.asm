@@ -139,6 +139,28 @@ n_sizeof	rs.b	0
 
 
 ;---------------------------------------------------------------------------
+; ATK: Master volume. All music volume writes go through SETVOL, which
+; scales by mt_MasterVol (0-64): AUDVOL = vol * master / 64.
+; \1 = data register holding the volume (preserved, flags not).
+SETVOL	macro
+	movem.l	\1,-(sp)
+	mulu.w	mt_MasterVol(a4),\1
+	lsr.w	#6,\1
+	move.w	\1,AUDVOL(a5)
+	movem.l	(sp)+,\1
+	endm
+
+	xdef	_mt_mastervol
+_mt_mastervol:
+; ATK: d0.w = master volume 0-64 (64 = unscaled)
+	ifd	SDATA
+	move.w	d0,mt_MasterVol
+	else
+	lea	mt_data+mt_MasterVol(pc),a0
+	move.w	d0,(a0)
+	endc
+	rts
+
 	xdef	_mt_install_cia
 _mt_install_cia:
 ; Install a CIA-B interrupt for calling _mt_music.
@@ -768,7 +790,7 @@ set_len_start:
 
         tst.b   n_disabled(a2)
         bne     .1
-	move.w	d1,AUDVOL(a5)
+	SETVOL	d1
 .1:
 	; remember if sample is looped
 	; @@@ FIXME: also need to check if n_loopstart equals n_start
@@ -1220,7 +1242,7 @@ mt_tremolo:
 .11:	move.w	n_period(a2),AUDPER(a5)
         tst.b   n_disabled(a2)
         bne     .12
-	move.w	d0,AUDVOL(a5)
+	SETVOL	d0
 .12:
 	; increase tremolopos by speed
 	add.b	d4,n_tremolopos(a2)
@@ -1256,7 +1278,7 @@ set_vol:
 	move.w	n_period(a2),AUDPER(a5)
         tst.b   n_disabled(a2)
         bne     .1
-	move.w	d0,AUDVOL(a5)
+	SETVOL	d0
 .1:	rts
 
 
@@ -1284,7 +1306,7 @@ mt_volchange:
 .1:	move.w	d4,n_volume(a2)
         tst.b   n_disabled(a2)
         bne     .2
-	move.w	d4,AUDVOL(a5)
+	SETVOL	d4
 .2:	rts
 
 
@@ -1542,7 +1564,7 @@ mt_notecut:
 	cmp.b	mt_Counter(a4),d0
 	bne	.1
 	move.w	d7,n_volume(a2)
-	move.w	d7,AUDVOL(a5)
+	SETVOL	d7
 .1:	rts
 
 
@@ -1886,6 +1908,8 @@ mt_TuningM1:
 
 	section	__MERGED,bss
 
+mt_MasterVol:			; ATK: master volume 0-64
+	ds.w	1
 mt_chan1:
 	ds.b	n_sizeof
 mt_chan2:
@@ -1948,6 +1972,7 @@ mt_SongEnd:
 	else	; !SDATA : single section with local base register
 
 	rsreset
+mt_MasterVol	rs.w	1		; ATK: master volume 0-64
 mt_chan1	rs.b	n_sizeof
 mt_chan2	rs.b	n_sizeof
 mt_chan3	rs.b	n_sizeof
@@ -1972,6 +1997,7 @@ mt_Enable	rs.b	1		; exported as _mt_Enable
 mt_E8Trigger	rs.b	1		; exported as _mt_E8Trigger
 mt_SongEnd	rs.b	1		; exported as _mt_SongEnd
 
+	cnop	0,2
 mt_data:
 	ds.b	mt_Enable
 	xdef	_mt_Enable
