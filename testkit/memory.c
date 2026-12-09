@@ -475,7 +475,7 @@ static void print_addr_step(const struct char_row *r)
     wait_bos();
     print_line(&_r);
     _r.y++;
-    sprintf((char *)_r.s, "$7 Decrease$  $8 Increase$  $9 Edit$");
+    sprintf((char *)_r.s, "$7~ Decrease$  $8~ Increase$  $9~ Edit$");
     print_line(&_r);
 }
 
@@ -1052,7 +1052,7 @@ void memcheck(void)
         sprintf(s, "Pause between Fill & Check: %us", delay_sec);
         print_line(&r);
         r.y++;        
-        sprintf(s, "$5 Decrease$  $6 Increase$");
+        sprintf(s, "$5~ Decrease$  $6~ Increase$");
         print_line(&r);
         print_addr_step(&r);
 

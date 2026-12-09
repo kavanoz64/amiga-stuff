@@ -15,11 +15,25 @@
 extern uint8_t mod[];
 enum { SOUND_mod, SOUND_low, SOUND_high, SOUND_max };
 
+/* Volume 0-64, as Paula's AUDxVOL: 0 = silent, 64 = full (65 levels). */
+static uint8_t volume = 64;
+
+static void print_volume(struct char_row *r)
+{
+    struct char_row _r = *r;
+    _r.x = 8;
+    _r.y = 9;
+    sprintf((char *)_r.s, "$8~ Vol Down$ $9~ Vol Up$  -  %u ", volume);
+    wait_bos();
+    print_line(&_r);
+}
+
 static void mod_start(uint8_t channels)
 {
     mt_install_cia(is_pal);
     mt_init(mod, 0);
     mt_disablemask(~channels);
+    mt_mastervol(volume);
     _mt_Enable = 1;
 }
 
@@ -43,7 +57,7 @@ static void tone_toggle(uint8_t sound, uint8_t channels, unsigned int i)
     if (!(channels & (1u << i)))
         cust->aud[i].vol = 0;
     else if (sound != SOUND_mod)
-        cust->aud[i].vol = 64;
+        cust->aud[i].vol = volume;
     print_text_box(29, 2+i, channels & (1u<<i) ? "N " : "FF");
 }
 
@@ -103,6 +117,11 @@ void audiocheck(void)
     r.y++;
     sprintf(s, "$7 All Channels On/Off$");
     print_line(&r);
+    r.y++;
+    print_volume(&r);
+    r.y++;
+    sprintf(s, "(Shift: steps of 8)");
+    print_line(&r);
     r.y += 2;
     r.x -= 3;
     sprintf(s, "Music: \"Spice It Up\" by Jester/Sanity");
@@ -124,6 +143,34 @@ void audiocheck(void)
         /* ESC also means exit */
         if (do_exit || (key == K_ESC))
             break;
+
+        if ((key == K_F8) || (key == K_F9)
+            || (key == K_LEFT) || (key == K_RIGHT)) {
+            /* F8/F9 or Left/Right: Volume down/up, repeating while held.
+             * Shift: by 8. */
+            uint8_t k = key;
+            bool_t down = (k == K_F8) || (k == K_LEFT);
+            unsigned int n = 0, j;
+            do {
+                bool_t shift = key_pressed[0x60] || key_pressed[0x61];
+                unsigned int step = shift ? 8 : 1;
+                if (down)
+                    volume = (volume > step) ? volume - step : 0;
+                else
+                    volume = (volume + step < 64) ? volume + step : 64;
+                if (sound == SOUND_mod)
+                    mt_mastervol(volume);
+                for (i = 0; i < 4; i++)
+                    if ((sound != SOUND_mod) && (channels & (1u << i)))
+                        cust->aud[i].vol = volume;
+                print_volume(&r);
+                j = (n == 0) ? 400 : 60;
+                while (--j && !do_exit && key_pressed[k])
+                    delay_ms(1);
+                n++;
+            } while (key_pressed[k] && !do_exit);
+            continue;
+        }
 
         key -= K_F1;
         if (key < 4) {
@@ -148,7 +195,7 @@ void audiocheck(void)
                     cust->aud[i].lc.p = aud_500hz;
                     cust->aud[i].len = nr_500hz_samples / 2;
                     cust->aud[i].per = (uint16_t)period;
-                    cust->aud[i].vol = (channels & (1u << i)) ? 64 : 0;
+                    cust->aud[i].vol = (channels & (1u << i)) ? volume : 0;
                 }
                 cust->dmacon = DMA_SETCLR | DMA_AUDxEN; /* dma on */
                 print_text_box(28, 6, "500Hz Sine  ");
@@ -158,7 +205,7 @@ void audiocheck(void)
                     cust->aud[i].lc.p = aud_10khz;
                     cust->aud[i].len = nr_10khz_samples / 2;
                     cust->aud[i].per = (uint16_t)period;
-                    cust->aud[i].vol = (channels & (1u << i)) ? 64 : 0;
+                    cust->aud[i].vol = (channels & (1u << i)) ? volume : 0;
                 }
                 cust->dmacon = DMA_SETCLR | DMA_AUDxEN; /* dma on */
                 print_text_box(28, 6, "10kHz Square");
