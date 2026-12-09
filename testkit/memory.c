@@ -700,6 +700,9 @@ static uint32_t edit_address(
         0x0f, 0x1d, 0x1e, 0x1f, 0x2d, 0x2e, 0x2f, 0x3d, 0x3e, 0x3f
     };
 
+    /* Arrows and Return edit the value here, not the menu. */
+    menu_nav_disable++;
+
     sprintf(s, "0-9,A-F: Edit hex numeral");
     print_line(r);
     r->y++;
@@ -760,6 +763,7 @@ static uint32_t edit_address(
     }
 
     text_highlight(x, y, 8, 0);
+    menu_nav_disable--;
     return _a;
 }
 
