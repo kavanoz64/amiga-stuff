@@ -391,6 +391,16 @@ static void bc_set_time(struct bc *bc, struct time *t)
     }
 }
 
+/* Step @v up (or down if @dec) within [@lo,@hi], wrapping around.
+ * No division: libgcc's __modsi3 is not linked in. */
+static unsigned int step_field(
+    unsigned int v, unsigned int lo, unsigned int hi, bool_t dec)
+{
+    if (dec)
+        return (v <= lo) ? hi : v - 1;
+    return (v >= hi) ? lo : v + 1;
+}
+
 static void battclock_set_time(
     struct bc *bc, struct time *t, struct char_row *r)
 {
@@ -413,6 +423,10 @@ static void battclock_set_time(
     r->y++;
     sprintf(s, "$E Save & Exit$");
     print_line(r);
+    r->x -= 9;
+    r->y++;
+    sprintf(s, "Hold Shift with F1-F6 to decrease");
+    print_line(r);
 
     r->x = 7;
     r->y = 5;
@@ -433,32 +447,26 @@ static void battclock_set_time(
 
         i = 0;
         do {
+            /* Shift (either) held: step values down instead of up. */
+            bool_t dec = key_pressed[0x60] || key_pressed[0x61];
             switch (key) {
             case K_F1: /* Month */
-                t->mon++;
-                t->mon %= 12;
+                t->mon = step_field(t->mon, 0, 11, dec);
                 break;
             case K_F2: /* Day */
-                t->mday++;
-                if (t->mday > 31)
-                    t->mday = 1;
+                t->mday = step_field(t->mday, 1, 31, dec);
                 break;
             case K_F3: /* Year */
-                t->year++;
-                if (t->year > 2077)
-                    t->year = 1978;
+                t->year = step_field(t->year, 1978, 2077, dec);
                 break;
             case K_F4: /* Hour */
-                t->hour++;
-                t->hour %= 24;
+                t->hour = step_field(t->hour, 0, 23, dec);
                 break;
             case K_F5: /* Minutes */
-                t->min++;
-                t->min %= 60;
+                t->min = step_field(t->min, 0, 59, dec);
                 break;
             case K_F6: /* Seconds */
-                t->sec++;
-                t->sec %= 60;
+                t->sec = step_field(t->sec, 0, 59, dec);
                 break;
             }
 
@@ -475,7 +483,7 @@ static void battclock_set_time(
     }
 
 out:
-    clear_text_rows(7, 4);
+    clear_text_rows(7, 5);
 }
 
 void battclock_test(void)
