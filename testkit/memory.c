@@ -460,6 +460,63 @@ out:
     keycode_buffer = 0;
 }
 
+static uint32_t edit_address(
+    uint32_t a, uint16_t x, uint16_t y, struct char_row *r);
+
+/* Address-step setting, shown on every page that can start a memory test,
+ * on rows ADDR_STEP_Y and ADDR_STEP_Y+1. */
+#define ADDR_STEP_Y 12
+#define MAX_STEP 0x10000000
+static void print_addr_step(const struct char_row *r)
+{
+    struct char_row _r = *r;
+    _r.y = ADDR_STEP_Y;
+    sprintf((char *)_r.s, "Address step: 0x%x bytes", addr_step);
+    wait_bos();
+    print_line(&_r);
+    _r.y++;
+    sprintf((char *)_r.s, "$7 Decrease$  $8 Increase$  $9 Edit$");
+    print_line(&_r);
+}
+
+/* Handle F7/F8/F9 for the address step. F9 (hex entry) borrows rows
+ * help_y..help_y+2 for help text: the caller must redraw them. Returns TRUE
+ * if @key was one of these keys. */
+static bool_t addr_step_key(uint8_t key, const struct char_row *r,
+                            uint16_t help_y)
+{
+    struct char_row _r = *r;
+
+    switch (key) {
+    case K_F7:
+        if (addr_step > MIN_STEP)
+            addr_step -= 4;
+        break;
+    case K_F8:
+        if (addr_step < MAX_STEP)
+            addr_step += 4;
+        break;
+    case K_F9:
+        clear_text_rows(help_y, 3);
+        _r.y = ADDR_STEP_Y;
+        sprintf((char *)_r.s, "Address step: ");
+        print_line(&_r);
+        _r.y = help_y;
+        addr_step = edit_address(addr_step, _r.x + 14, ADDR_STEP_Y, &_r);
+        /* Round up to a multiple of 4, minimum 4. */
+        addr_step = (addr_step + 3) & ~3;
+        if ((addr_step == 0) || (addr_step > MAX_STEP))
+            addr_step = MIN_STEP;
+        clear_text_rows(help_y, 3);
+        break;
+    default:
+        return FALSE;
+    }
+
+    print_addr_step(r);
+    return TRUE;
+}
+
 static void memcheck_direct_scan(void)
 {
     volatile uint16_t *p;
@@ -595,6 +652,7 @@ static void memcheck_direct_scan(void)
             print_line(&r);
         }
         r.y--;
+        print_addr_step(&r);
 
         for (;;) {
             /* Grab a key */
@@ -607,8 +665,14 @@ static void memcheck_direct_scan(void)
             /* Check for keys F1-F2 only */
             if ((key == K_F1) || (dodgy_slow_ram && (key == K_F2)))
                 break;
+            /* F9 help text overwrites the menu: redraw it. */
+            if (addr_step_key(key, &r, r.y) && (key == K_F9))
+                break;
         }
+        if (key == K_F9)
+            continue;
 
+        clear_text_rows(ADDR_STEP_Y, 2);
         clear_text_rows(r.y, 8);
         _r = r;
         test_memory_slots((key == K_F1) ? ram_slots : 1u << 24, &_r);
@@ -739,6 +803,7 @@ restart:
         sprintf(s, "$3 Edit End Address$");
         print_line(r);
         r->y = 4;
+        print_addr_step(r);
 
         do {
             while (!(key = keycode_buffer) && !do_exit)
@@ -746,9 +811,12 @@ restart:
             keycode_buffer = 0;
             if (do_exit || (key == K_ESC))
                 goto out;
-        } while ((key < K_F1) || (key > K_F3));
+        } while (((key < K_F1) || (key > K_F3))
+                 && ((key < K_F7) || (key > K_F9)));
 
-        if (key == K_F2) {
+        if (addr_step_key(key, r, 4)) {
+            /* Menu redrawn at top of loop. */
+        } else if (key == K_F2) {
             a = edit_address(a, 2, 2, r);
         } else if (key == K_F3) {
             b = edit_address(b, 13, 2, r);
@@ -758,6 +826,7 @@ restart:
 
     r->y = 4;
     clear_text_rows(4, 3);
+    clear_text_rows(ADDR_STEP_Y, 2);
 
     tm_args.r = *r;
     init_memory_test(&tm_args);
@@ -981,12 +1050,7 @@ void memcheck(void)
         r.y++;        
         sprintf(s, "$5 Decrease$  $6 Increase$");
         print_line(&r);
-        r.y++;
-        sprintf(s, "Address step: 0x%x bytes", addr_step);
-        print_line(&r);
-        r.y++;
-        sprintf(s, "$7 Decrease$  $8 Increase$  $9 Edit$");
-        print_line(&r);
+        print_addr_step(&r);
 
     next_key:
         do {
@@ -1033,36 +1097,13 @@ void memcheck(void)
             if (delay_sec < 99)
                 delay_sec++;
             goto redraw_pause;
-        case K_F7:
-            if (addr_step > MIN_STEP)
-                addr_step -= 4;
-        redraw_step:
-            clear_text_rows(12, 1);
-            sprintf(s, "Address step: 0x%x bytes", addr_step);
-            r.y = 12;
-            wait_bos();
-            print_line(&r);
-            goto next_key;
-        case K_F8:
-            if (addr_step < 0x10000000)
-                addr_step += 4;
-            goto redraw_step;
-        case K_F9:
-            /* Hex entry. Help text borrows the menu rows, which are redrawn
-             * afterwards. Round up to a multiple of 4, minimum 4. */
+        case K_F7: case K_F8: case K_F9:
+            /* F9 help text uses rows 5-7: redraw the menu after it. */
+            addr_step_key(key, &r, 5);
+            if (key != K_F9)
+                goto next_key;
             r.y = 5;
-            clear_text_rows(r.y, 4);
-            sprintf(s, "Address step: ");
-            r.y = 12;
-            clear_text_rows(r.y, 1);
-            print_line(&r);
-            r.y = 5;
-            addr_step = edit_address(addr_step, 14, 12, &r);
-            addr_step = (addr_step + 3) & ~3;
-            if ((addr_step == 0) || (addr_step > 0x10000000))
-                addr_step = MIN_STEP;
-            r.y = 5;
-            clear_text_rows(r.y, 9);
+            clear_text_rows(r.y, 7);
             goto menu_items;
         }
     }
