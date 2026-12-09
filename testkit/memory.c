@@ -17,6 +17,13 @@
 
 static int delay_sec;
 
+/* Address step between tested longwords, in bytes. Always a non-zero
+ * multiple of 4 (68000 needs aligned longword accesses). Default 4 tests
+ * every longword. Larger steps (eg. 12, 20) skip addresses to finish sooner,
+ * and odd multiples of 4 walk through different address-bit combinations. */
+#define MIN_STEP 4
+static uint32_t addr_step = MIN_STEP;
+
 /* Strict memory regions should not be rounded because they are close to
  * critical memory-mapped resources (CIA, RTC, custom registers). Issue #39. */
 const static struct strict_region {
@@ -124,9 +131,72 @@ struct test_memory_args {
     /* LFSR seed for pseudo-random fill. This gets saved at the start of fill 
      * so that the same sequence can be reproduced and checked. */
     uint32_t seed, _seed;
+    /* Address step (bytes) for this test run. Step > 4 tests a subset:
+     * @skip is the byte offset of the next tested longword from the start
+     * of the next range (carried across ranges), and @rot shifts the start
+     * by one longword each round so N rounds cover every address. */
+    uint32_t step, skip, rot;
     /* For printing status updates. */
     struct char_row r;
 };
+
+/* Fill or check one longword per @args->step bytes in [@start,@end).
+ * Same patterns as the full-speed routines, applied only to the tested
+ * longwords. Returns OR of error bits. */
+static uint32_t test_memory_range_strided(
+    struct test_memory_args *args,
+    volatile uint32_t *start, volatile uint32_t *end)
+{
+    volatile uint8_t *p = (volatile uint8_t *)start + args->skip;
+    uint32_t rem, step = args->step, a = 0, x = args->seed;
+    uint32_t init, fill, check;
+    uint16_t shift;
+
+    if (p >= (volatile uint8_t *)end) {
+        /* Whole range skipped: carry the remaining offset forward. */
+        args->skip = p - (volatile uint8_t *)end;
+        return 0;
+    }
+    rem = (volatile uint8_t *)end - p;
+
+    /* Checkerboard subrounds: initial longword fill, then one 16-bit word
+     * (at byte offset @shift) overwritten with @fill. */
+    switch (args->subround) {
+    case 2: case 3: init = 0;  fill = ~0; shift = 0; check = 0xffff0000; break;
+    case 4: case 5: init = 0;  fill = ~0; shift = 2; check = 0x0000ffff; break;
+    case 6: case 7: init = ~0; fill = 0;  shift = 0; check = 0x0000ffff; break;
+    case 8: case 9: init = ~0; fill = 0;  shift = 2; check = 0xffff0000; break;
+    default: init = fill = check = 0; shift = 0; break;
+    }
+
+    for (;;) {
+        volatile uint32_t *q = (volatile uint32_t *)p;
+        switch (args->subround) {
+        case 0:
+            *q = x = lfsr(x);
+            break;
+        case 1:
+            a |= *q ^ (x = lfsr(x));
+            break;
+        case 2: case 4: case 6: case 8:
+            *q = init;
+            *(volatile uint16_t *)(p + shift) = fill;
+            break;
+        default:
+            a |= *q ^ check;
+            break;
+        }
+        if (rem <= step) {
+            args->skip = step - rem;
+            break;
+        }
+        p += step;
+        rem -= step;
+    }
+
+    args->seed = x;
+    return a;
+}
 
 static int test_memory_range(void *_args)
 {
@@ -142,10 +212,21 @@ static int test_memory_range(void *_args)
         return 0;
 
     r->y++;
-    sprintf(s, "%sing 0x%p-0x%p", !(args->subround & 1) ? "Fill" : "Check",
-            (char *)start, (char *)end-1);
+    if (args->step != MIN_STEP)
+        sprintf(s, "%sing 0x%p-0x%p step 0x%x",
+                !(args->subround & 1) ? "Fill" : "Check",
+                (char *)start, (char *)end-1, args->step);
+    else
+        sprintf(s, "%sing 0x%p-0x%p",
+                !(args->subround & 1) ? "Fill" : "Check",
+                (char *)start, (char *)end-1);
     wait_bos();
     print_line(r);
+
+    if (args->step != MIN_STEP) {
+        a = test_memory_range_strided(args, start, end);
+        goto check_errors;
+    }
 
     switch (args->subround) {
 
@@ -208,6 +289,7 @@ static int test_memory_range(void *_args)
         break;
     }
 
+check_errors:
     /* Errors found: then print diagnostic and wait to exit. */
     if (a != 0) {
         r->y += 2;
@@ -264,6 +346,9 @@ static void print_memory_test_type(struct test_memory_args *args)
     struct char_row *r = &args->r;
     char *s = (char *)r->s;
 
+    /* Fill and check of a subround must visit the same addresses. */
+    args->skip = args->rot;
+
     switch (args->subround) {
     case 0:
         sprintf(s, "Round %u.%u: Random Fill",
@@ -304,6 +389,8 @@ static void init_memory_test(struct test_memory_args *args)
 {
     args->round = args->subround = 0;
     args->seed = 0x12341234;
+    args->step = addr_step;
+    args->rot = 0;
     print_memory_test_type(args);
 }
 
@@ -312,6 +399,10 @@ static void memory_test_next_subround(struct test_memory_args *args)
     if (args->subround++ == 9) {
         args->round++;
         args->subround = 0;
+        /* Shift tested addresses by one longword each round. */
+        args->rot += 4;
+        if (args->rot >= args->step)
+            args->rot = 0;
     }
     print_memory_test_type(args);
 }
@@ -891,6 +982,11 @@ void memcheck(void)
         sprintf(s, "$5 Decrease$  $6 Increase$");
         print_line(&r);
         r.y++;
+        sprintf(s, "Address step: 0x%x bytes", addr_step);
+        print_line(&r);
+        r.y++;
+        sprintf(s, "$7 Decrease$  $8 Increase$  $9 Edit$");
+        print_line(&r);
 
     next_key:
         do {
@@ -900,15 +996,15 @@ void memcheck(void)
 
             if (do_exit || (key == K_ESC))
                 goto out;
-        } while ((key < K_F1) || (key > K_F6));
+        } while ((key < K_F1) || (key > K_F9));
 
         switch (key) {
         case K_F1:
             r.y = 5;
-            clear_text_rows(r.y, 8);
+            clear_text_rows(r.y, 9);
             kickstart_memory_test(&r);
             r.y = 5;
-            clear_text_rows(r.y, 8);
+            clear_text_rows(r.y, 9);
             if (!do_exit)
                 goto menu_items;
             break;
@@ -937,6 +1033,37 @@ void memcheck(void)
             if (delay_sec < 99)
                 delay_sec++;
             goto redraw_pause;
+        case K_F7:
+            if (addr_step > MIN_STEP)
+                addr_step -= 4;
+        redraw_step:
+            clear_text_rows(12, 1);
+            sprintf(s, "Address step: 0x%x bytes", addr_step);
+            r.y = 12;
+            wait_bos();
+            print_line(&r);
+            goto next_key;
+        case K_F8:
+            if (addr_step < 0x10000000)
+                addr_step += 4;
+            goto redraw_step;
+        case K_F9:
+            /* Hex entry. Help text borrows the menu rows, which are redrawn
+             * afterwards. Round up to a multiple of 4, minimum 4. */
+            r.y = 5;
+            clear_text_rows(r.y, 4);
+            sprintf(s, "Address step: ");
+            r.y = 12;
+            clear_text_rows(r.y, 1);
+            print_line(&r);
+            r.y = 5;
+            addr_step = edit_address(addr_step, 14, 12, &r);
+            addr_step = (addr_step + 3) & ~3;
+            if ((addr_step == 0) || (addr_step > 0x10000000))
+                addr_step = MIN_STEP;
+            r.y = 5;
+            clear_text_rows(r.y, 9);
+            goto menu_items;
         }
     }
 
