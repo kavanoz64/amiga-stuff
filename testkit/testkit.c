@@ -203,6 +203,73 @@ static uint8_t nr_menu_options;
 static struct menu_option {
     uint8_t x1, x2, y, c;
 } *active_menu_option, menu_option[12]; /* sorted by y, then x1. */
+
+/* Keyboard menu navigation state. Up/Down select among F-key options in key
+ * order; Right/Return activate; Left = ESC (except on the main menu). The
+ * mouse takes over the highlight only when it moves. */
+#define K_UP     0x4c
+#define K_DOWN   0x4d
+#define K_RIGHT  0x4e
+#define K_LEFT   0x4f
+#define K_ENTER  0x43 /* numeric keypad */
+#define K_RETURN 0x44
+volatile uint8_t menu_nav_disable;
+static volatile uint8_t nav_pending; /* nav key awaiting INT_SOFT */
+static volatile uint8_t sel_key;     /* selected option's key, 0 = top */
+static volatile uint8_t mouse_mode;  /* highlight follows mouse pointer */
+static volatile uint8_t mouse_resync; /* ignore movement before new screen */
+static uint8_t in_mainmenu;
+static volatile uint8_t act_pending; /* F-key pressed, for selection memory */
+
+/* Selection memory. Screens are identified by a hash of their title (the
+ * line on row 0). Each activation pushes
+ * or updates (screen, key) on a stack. Drawing a screen already on the stack
+ * means we came back to it: pop back to it and re-select its key. A screen
+ * not on the stack is being entered: select its top option. */
+static struct { uint16_t screen; uint8_t key; } sel_stack[8];
+static uint8_t sel_depth, title_pending;
+static uint16_t cur_screen;
+
+static uint16_t str_hash(const char *p)
+{
+    uint16_t h = 1;
+    while (*p)
+        h = (h << 5) - h + (uint8_t)*p++;
+    return h;
+}
+
+/* Called from print_line() for the title row. INT_SOFT is disabled. */
+static void screen_title(const char *title)
+{
+    int i;
+    title_pending = 0;
+    cur_screen = str_hash(title);
+    for (i = sel_depth - 1; i >= 0; i--) {
+        if (sel_stack[i].screen == cur_screen) {
+            sel_depth = i + 1;
+            sel_key = sel_stack[i].key;
+            return;
+        }
+    }
+}
+
+/* Remember @key as activated on the current screen. INT_SOFT context. */
+static void note_activation(uint8_t key)
+{
+    if (!cur_screen)
+        return;
+    if (!sel_depth || (sel_stack[sel_depth-1].screen != cur_screen)) {
+        if (sel_depth == ARRAY_SIZE(sel_stack)) {
+            /* Full: drop the oldest entry. */
+            memmove(&sel_stack[0], &sel_stack[1],
+                    (ARRAY_SIZE(sel_stack)-1) * sizeof(sel_stack[0]));
+            sel_depth--;
+        }
+        sel_stack[sel_depth++].screen = cur_screen;
+    }
+    sel_stack[sel_depth-1].key = key;
+}
+
 static int menu_option_cmp(struct menu_option *m, uint8_t x, uint8_t y)
 {
     if (m->y < y)
@@ -662,6 +729,11 @@ void clear_whole_screen(void)
     menu_option_update_start();
     active_menu_option = NULL;
     nr_menu_options = 0;
+    sel_key = 0; /* keyboard selection defaults to the top option */
+    mouse_mode = 0;
+    mouse_resync = 1;
+    title_pending = 1;
+    cur_screen = 0;
     menu_option_update_end();
 
     /* Physically clear the screen. */
@@ -806,6 +878,19 @@ void print_line(const struct char_row *r)
 
     clear_text_rows(_y, 1);
 
+    /* Row 0 holds the screen title. A new title means a new screen, even
+     * if the caller cleared only some rows rather than the whole screen. */
+    if ((_y == 0) && (title_pending || (str_hash(r->s) != cur_screen))) {
+        menu_option_update_start();
+        if (!title_pending) {
+            sel_key = 0;
+            mouse_mode = 0;
+            mouse_resync = 1;
+        }
+        screen_title(r->s);
+        menu_option_update_end();
+    }
+
     while ((c = *p++) != '\0') {
 
         if (c != '$') {
@@ -933,12 +1018,16 @@ static void mainmenu(void)
     };
     const int split = 6;
 
+    static uint8_t last_choice;
     uint8_t i;
     char s[80];
     struct char_row r = { .x = 0, .y = 0, .s = s };
 
     clear_whole_screen();
     keycode_buffer = 0;
+    /* Highlight the item we last came back from. */
+    sel_key = K_F1 + last_choice;
+    in_mainmenu = 1;
 
     sprintf(s, "Amiga Test Kit %s - by Keir Fraser", version);
     centre_string(s, 44, ' ');
@@ -994,6 +1083,8 @@ redo_hz:
         }
     }
 
+    in_mainmenu = 0;
+    last_choice = i;
     clear_whole_screen();
     keycode_buffer = 0;
     do_exit = 0;
@@ -1004,6 +1095,7 @@ redo_hz:
     /* Clean up. */
     copperlist_default();
     keycode_buffer = 0;
+    menu_nav_disable = 0;
 }
 
 static void c_CIAA_IRQ(struct c_exception_frame *frame)
@@ -1016,6 +1108,23 @@ static void c_CIAA_IRQ(struct c_exception_frame *frame)
     if (icr & CIAICR_SERIAL) {
         /* Received a byte from the keyboard MPU. */
         key = keyboard_IRQ();
+        if (!menu_nav_disable) {
+            switch (key) {
+            case K_LEFT:
+                /* Left = ESC (up one menu), except on the main menu where
+                 * ESC toggles 50/60Hz. */
+                key = keycode_buffer = in_mainmenu ? 0 : K_ESC;
+                break;
+            case K_UP: case K_DOWN: case K_RIGHT: case K_ENTER: case K_RETURN:
+                /* Handled in INT_SOFT, where menu state is consistent. */
+                nav_pending = key;
+                keycode_buffer = 0;
+                break;
+            case K_F1 ... K_F10:
+                act_pending = key;
+                break;
+            }
+        }
         /* Cancel any long-running check if instructed to exit. The actual
          * cancellation occurs in level-1 interrupt INT_SOFT. */
         if (do_exit || (key == K_ESC))
@@ -1103,11 +1212,51 @@ static void c_VBLANK_IRQ(struct c_exception_frame *frame)
     IRQ_RESET(INT_VBLANK);
 }
 
+static bool_t is_fkey(uint8_t c)
+{
+    return (c >= K_F1) && (c <= K_F10);
+}
+
+/* Option with key @c, or else the F-key option with the lowest key. */
+static struct menu_option *find_key_option(uint8_t c)
+{
+    struct menu_option *m, *best = NULL;
+    uint16_t i;
+    for (i = 0, m = menu_option; i < nr_menu_options; i++, m++) {
+        if (m->c == c)
+            return m;
+        if (is_fkey(m->c) && (!best || (m->c < best->c)))
+            best = m;
+    }
+    return best;
+}
+
+/* F-key option with the next higher (@up=0) or lower (@up=1) key than @c,
+ * wrapping around. NULL if there are no F-key options. */
+static struct menu_option *step_key_option(uint8_t c, bool_t up)
+{
+    struct menu_option *m, *next = NULL, *wrap = NULL;
+    uint16_t i;
+    for (i = 0, m = menu_option; i < nr_menu_options; i++, m++) {
+        if (!is_fkey(m->c))
+            continue;
+        if (up ? (m->c < c) && (!next || (m->c > next->c))
+            : (m->c > c) && (!next || (m->c < next->c)))
+            next = m;
+        if (!wrap || (up ? (m->c > wrap->c) : (m->c < wrap->c)))
+            wrap = m;
+    }
+    return next ?: wrap;
+}
+
 static void c_SOFT_IRQ(struct c_exception_frame *frame)
 {
-    static uint16_t prev_ciaapra;
+    static uint16_t prev_ciaapra, prev_mouse_x, prev_mouse_y;
+    static uint8_t held_key;
+    static unsigned int repeat_at;
     uint16_t ciaapra, i, x, y;
-    struct menu_option *am, *m;
+    struct menu_option *am, *m, *mm, *km;
+    uint8_t nav;
 
     /* Clear the spurious autovector counts. This allows a certain maximum
      * number of autovector interrupts per vertical blanking period. 
@@ -1134,6 +1283,73 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
         if (i == nr_menu_options)
             m = NULL;
     }
+    mm = m; /* option under the mouse pointer */
+
+    /* Mouse movement hands the highlight to the mouse. */
+    if (mouse_resync) {
+        mouse_resync = 0;
+        prev_mouse_x = mouse_x;
+        prev_mouse_y = mouse_y;
+    } else if ((mouse_x != prev_mouse_x) || (mouse_y != prev_mouse_y)) {
+        prev_mouse_x = mouse_x;
+        prev_mouse_y = mouse_y;
+        mouse_mode = 1;
+    }
+
+    /* Auto-repeat Up/Down while held: after 0.5s, then every 4 frames. */
+    nav = nav_pending;
+    nav_pending = 0;
+    if (nav) {
+        held_key = ((nav == K_UP) || (nav == K_DOWN)) ? nav : 0;
+        repeat_at = vblank_count + 25;
+    } else if (held_key && !menu_nav_disable) {
+        if (!key_pressed[held_key]) {
+            held_key = 0;
+        } else if ((int)(vblank_count - repeat_at) >= 0) {
+            nav = held_key;
+            repeat_at = vblank_count + 4;
+        }
+    }
+
+    /* Keyboard navigation hands the highlight back to the keyboard,
+     * starting from whatever is highlighted now. */
+    if (nav) {
+        if (mouse_mode && am && is_fkey(am->c))
+            sel_key = am->c;
+        mouse_mode = 0;
+    }
+
+    if (mouse_mode) {
+        if (m && is_fkey(m->c))
+            sel_key = m->c;
+    } else {
+        km = find_key_option(sel_key);
+        if (km && ((nav == K_UP) || (nav == K_DOWN))) {
+            km = step_key_option(km->c, nav == K_UP);
+            /* Only an explicit move changes the selection: a selected
+             * option briefly missing during a redraw must not reset it. */
+            sel_key = km->c;
+        }
+        m = km;
+        if (m && ((nav == K_RIGHT) || (nav == K_RETURN) || (nav == K_ENTER))) {
+            keycode_buffer = m->c;
+            note_activation(m->c);
+        }
+    }
+
+    /* A directly pressed F-key that is a menu option on this screen becomes
+     * the selection. */
+    if (act_pending) {
+        uint8_t k = act_pending;
+        act_pending = 0;
+        km = find_key_option(k);
+        if (km && (km->c == k)) {
+            sel_key = k;
+            note_activation(k);
+            if (!mouse_mode)
+                m = km;
+        }
+    }
 
     /* Has current bounding box (or lack thereof) changed since last check? 
      * Update the display if so. */
@@ -1158,12 +1374,19 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
      * if we are within a menu box.  */
     ciaapra = ciaa->pra;
     if ((~ciaapra & prev_ciaapra & (CIAAPRA_FIR0 | CIAAPRA_FIR1))
-        && (m != NULL)) {
-        keycode_buffer = m->c;
-        if (m->c == K_CTRL)
+        && (mm != NULL)) {
+        /* A click acts on the option under the pointer, not on the
+         * keyboard selection; the mouse takes the highlight back. */
+        mouse_mode = 1;
+        if (is_fkey(mm->c)) {
+            sel_key = mm->c;
+            note_activation(mm->c);
+        }
+        keycode_buffer = mm->c;
+        if (mm->c == K_CTRL)
             do_exit = 1; /* Ctrl (+ L.Alt) sets the exit flag */
         /* Cancel any long-running check if instructed to exit. */
-        if (do_exit || (m->c == K_ESC))
+        if (do_exit || (mm->c == K_ESC))
             do_cancel = 1;
     }
     prev_ciaapra = ciaapra;

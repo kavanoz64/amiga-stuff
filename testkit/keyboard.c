@@ -203,6 +203,9 @@ void kbdcheck(void)
     unsigned int i, l, x, y;
 
     copperlist_set(copper_kbd);
+    /* Every key is under test here: no menu navigation (restored on exit
+     * by the main menu). */
+    menu_nav_disable = 1;
 
     /* Draw the keymap. This resides in bitplane 1. We then draw filled boxes
      * in bitplane 0 to indicate keys which are currently pressed. The reverse

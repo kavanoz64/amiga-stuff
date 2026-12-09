@@ -89,6 +89,10 @@ const char *get_kick_string(void);
 extern volatile uint8_t keycode_buffer, do_exit;
 extern volatile uint8_t key_pressed[128];
 
+/* Keyboard menu navigation (Up/Down/Right/Return/Left). Non-zero disables it,
+ * for screens that use those keys themselves. */
+extern volatile uint8_t menu_nav_disable;
+
 /* Keycodes used for menu navigation. */
 enum {
     K_ESC = 0x45, K_CTRL = 0x63, K_LALT = 0x64,
