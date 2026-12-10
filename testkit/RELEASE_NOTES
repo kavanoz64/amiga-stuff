@@ -3,6 +3,11 @@
 ** Keir Fraser <keir.xen@gmail.com>
 ************************************
 
+** v1.21-kvnz64.3 - 10 December 2026 (kavanoz64 fork, unofficial)
+ - cia: No false SDMAC-04 on A4000/A4000T (Ramsey-07 without SDMAC)
+ - cia: No SDMAC line when no SDMAC is found
+ - Release page shows the version's release notes
+
 ** v1.21-kvnz64.2 - 9 December 2026 (kavanoz64 fork, unofficial)
  - No longer freezes when an expansion card holds INT2/INT6
    (e.g. launched from Workbench with networking active)
