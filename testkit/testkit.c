@@ -820,6 +820,31 @@ static void *unpack_font(void *start)
     return q;
 }
 
+/* Prints a string in the normal screen font (hires, 10 lines per row) to
+ * a two-bitplane buffer, @bpr bytes per row: plane @p0 gets the outline,
+ * plane @p1 the character. Colours as normal: 1 outline, 2 and 3 text. */
+void draw_text(uint8_t *p0, uint8_t *p1, uint16_t bpr,
+               uint16_t x, uint16_t y, const char *s)
+{
+    uint16_t *f, i;
+    unsigned int off;
+    uint32_t v;
+    uint8_t c;
+
+    while ((c = *s++) != '\0') {
+        f = font + (c & 0x7f) * yperline * 2;
+        off = (uint32_t)y * bpr + (x/8); /* 16x16 mulu, no libgcc */
+        for (i = 0; i < yperline; i++) {
+            v = (uint32_t)*f++ << (8 - (x&7));
+            p1[off] |= v >> 16; p1[off+1] |= v >> 8; p1[off+2] |= v;
+            v = (uint32_t)*f++ << (8 - (x&7));
+            p0[off] |= v >> 16; p0[off+1] |= v >> 8; p0[off+2] |= v;
+            off += bpr;
+        }
+        x += 8;
+    }
+}
+
 /* Prints a string of plain 8x8 characters straight to bitplane @b. */
 void print_label(unsigned int x, unsigned int y, uint8_t b, const char *s)
 {

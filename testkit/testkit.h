@@ -147,6 +147,8 @@ void text_highlight(uint16_t x, uint16_t y, uint16_t nr, int fill);
 
 /* Print a string of plain 8x8 characters straight to bitplane @b. */
 void print_label(unsigned int x, unsigned int y, uint8_t b, const char *s);
+void draw_text(uint8_t *p0, uint8_t *p1, uint16_t bpr,
+               uint16_t x, uint16_t y, const char *s);
 
 /* Fill and clear rectangles. Draw hollow/outline rectangles. */
 void draw_rect(
