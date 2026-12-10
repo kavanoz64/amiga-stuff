@@ -3,6 +3,12 @@
 ** Keir Fraser <keir.xen@gmail.com>
 ************************************
 
+** v1.21-kvnz64.2 - 9 December 2026 (kavanoz64 fork, unofficial)
+ - No longer freezes when an expansion card holds INT2/INT6
+   (e.g. launched from Workbench with networking active)
+   - CIA page shows a notice while the workaround is active
+ - Main menu: Left/Right switch between the two columns
+
 ** v1.21-kvnz64.1 - 9 December 2026 (kavanoz64 fork, unofficial)
  - Includes upstream changes since v1.21
  - Keyboard menu navigation: Up/Down, Return/Enter, Esc
