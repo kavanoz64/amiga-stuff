@@ -82,6 +82,16 @@ jobs:
         cd testkit
         make clean && make -j4 all VER=$VER
 
+    - name: Release notes
+      run: |
+        VER=${{ steps.vars.outputs.ver }}
+        {
+          echo "[**Download Amiga Test Kit $VER**](https://github.com/${{ github.repository }}/releases/download/testkit-v$VER/AmigaTestKit-$VER.zip)"
+          echo
+          awk -v v="** v$VER " 'index($0, v) == 1 {f = 1; next} /^\*\* v/ {f = 0} f && NF' testkit/RELEASE_NOTES
+        } > release-notes.md
+        cat release-notes.md
+
     - name: Create Release
       id: create_release
       uses: ncipollo/release-action@v1
@@ -89,7 +99,7 @@ jobs:
         tag: ${{ github.ref }}
         token: ${{ secrets.GITHUB_TOKEN }}
         name: "Amiga Test Kit ${{ steps.vars.outputs.ver }}"
-        body: "[**Download Amiga Test Kit ${{ steps.vars.outputs.ver }}**](https://github.com/${{ github.repository }}/releases/download/testkit-v${{ steps.vars.outputs.ver }}/AmigaTestKit-${{ steps.vars.outputs.ver }}.zip)"
+        bodyFile: release-notes.md
         draft: false
         prerelease: false
         artifacts: testkit/AmigaTestKit-${{ steps.vars.outputs.ver }}.zip
