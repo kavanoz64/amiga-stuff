@@ -66,6 +66,9 @@ jobs:
         cd ..
         git clone https://franke.ms/git/bebbo/amiga-gcc
         cd amiga-gcc
+        # Pin to the last version that built: amiga-gcc of 10 Dec 2026
+        # fails to install ixemul (ixemul000.library missing).
+        git checkout -q $(git rev-list -n 1 --before=2026-12-10T03:50:00Z HEAD)
         make update
         make all ${MAKE_OPTS} PREFIX=$MDIR
 
