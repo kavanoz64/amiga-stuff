@@ -214,6 +214,9 @@ static struct menu_option {
 volatile uint8_t menu_nav_disable;
 static volatile uint8_t nav_pending; /* nav key awaiting INT_SOFT */
 static volatile uint8_t sel_key;     /* selected option's key, 0 = top */
+/* Left/Right move between menu columns (main menu only: elsewhere they
+ * adjust values). */
+static volatile uint8_t menu_nav_columns;
 static volatile uint8_t mouse_mode;  /* highlight follows mouse pointer */
 static volatile uint8_t mouse_resync; /* ignore movement before new screen */
 static volatile uint8_t act_pending; /* F-key pressed, for selection memory */
@@ -1072,6 +1075,7 @@ redo_hz:
     print_line(&r);
     r.y--;
 
+    menu_nav_columns = 1;
     while ((i = keycode_buffer - K_F1) >= ARRAY_SIZE(mainmenu_option)) {
         if (keycode_buffer == K_HELP)
             system_reset();
@@ -1083,6 +1087,7 @@ redo_hz:
         }
     }
 
+    menu_nav_columns = 0;
     last_choice = i;
     clear_whole_screen();
     keycode_buffer = 0;
@@ -1165,6 +1170,10 @@ static void ciaa_service(uint8_t icr)
         key = keyboard_IRQ();
         if (!menu_nav_disable) {
             switch (key) {
+            case K_LEFT: case K_RIGHT:
+                if (!menu_nav_columns)
+                    break;
+                /* fall through */
             case K_UP: case K_DOWN: case K_ENTER: case K_RETURN:
                 /* Handled in INT_SOFT, where menu state is consistent. */
                 nav_pending = key;
@@ -1333,6 +1342,23 @@ uint8_t menu_selected_key(void)
     return m ? m->c : 0;
 }
 
+/* Menu item on the same row as @c, in the nearest column to its right
+ * (@left=0) or left (@left=1). NULL at the edge: no wrapping. */
+static struct menu_option *column_option(const struct menu_option *c,
+                                         bool_t left)
+{
+    struct menu_option *m, *best = NULL;
+    uint16_t i;
+    for (i = 0, m = menu_option; i < nr_menu_options; i++, m++) {
+        if (!is_nav(m) || (m->y != c->y))
+            continue;
+        if (left ? (m->x1 < c->x1) && (!best || (m->x1 > best->x1))
+            : (m->x1 > c->x1) && (!best || (m->x1 < best->x1)))
+            best = m;
+    }
+    return best;
+}
+
 /* F-key option with the next higher (@up=0) or lower (@up=1) key than @c,
  * wrapping around. NULL if there are no F-key options. */
 static struct menu_option *step_key_option(uint8_t c, bool_t up)
@@ -1431,6 +1457,12 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
             /* Only an explicit move changes the selection: a selected
              * option briefly missing during a redraw must not reset it. */
             sel_key = km->c;
+        } else if (km && ((nav == K_LEFT) || (nav == K_RIGHT))) {
+            struct menu_option *cm = column_option(km, nav == K_LEFT);
+            if (cm) {
+                sel_key = cm->c;
+                km = cm;
+            }
         }
         m = km;
         if (m && ((nav == K_RETURN) || (nav == K_ENTER))) {
