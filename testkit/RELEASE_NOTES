@@ -3,6 +3,12 @@
 ** Keir Fraser <keir.xen@gmail.com>
 ************************************
 
+** v1.21-kvnz64.4 - 10 December 2026 (kavanoz64 fork, unofficial)
+ - video: Extra Half-Brite (EHB) bars & ramps test, with reference row
+ - video: AGA 8-bit (256-level) colour ramps test (AGA only)
+ - video: All tests also exit on a mouse or fire button click
+ - video: Menu reordered; test screens have titles and frames
+
 ** v1.21-kvnz64.3 - 10 December 2026 (kavanoz64 fork, unofficial)
  - cia: No false SDMAC-04 on A4000/A4000T (Ramsey-07 without SDMAC)
  - cia: No SDMAC line when no SDMAC is found
