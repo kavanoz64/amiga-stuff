@@ -121,10 +121,64 @@ static uint16_t check_pattern(
     return (uint16_t)val;
 }
 
+/* March test: read each longword and at once write it with the opposite
+ * pattern, up through memory and then down. A read followed straight away
+ * by a write to the same address turns the data bus around on every
+ * longword, which fill-then-check passes never do. Bus faults that show up
+ * only on that turnaround (e.g. weak bus isolation on a CPU-socket
+ * accelerator with the original CPU still fitted) are found by a march
+ * long before the random and checkerboard patterns, if those find them at
+ * all. 0xaaaaaaaa/0x55555555 flip every data line between read and write. */
+#define MARCH_PAT 0xaaaaaaaau
+
+/* Subrounds 10-13: write MARCH_PAT up; read MARCH_PAT and write ~MARCH_PAT
+ * up; read ~MARCH_PAT and write MARCH_PAT down; read MARCH_PAT. */
+#define SR_MARCH_FILL 10
+#define SR_MARCH_UP   11
+#define SR_MARCH_DOWN 12
+#define SR_MARCH_CHECK 13
+#define NR_SUBROUNDS  14
+
+/* Up from @start: read each longword, expect @rd, write @wr. Returns OR of
+ * the error bits. */
+static uint32_t march_up(
+    uint32_t rd, uint32_t wr, volatile uint32_t *start, volatile uint32_t *end)
+{
+    uint32_t x, y, z, val;
+    asm volatile (
+        "1: move.l (%5),%2; move.l %7,(%5)+; eor.l %4,%2; or.l %2,%3; "
+        "move.l (%5),%2; move.l %7,(%5)+; eor.l %4,%2; or.l %2,%3; "
+        "move.l (%5),%2; move.l %7,(%5)+; eor.l %4,%2; or.l %2,%3; "
+        "move.l (%5),%2; move.l %7,(%5)+; eor.l %4,%2; or.l %2,%3; "
+        "dbf %6,1b"
+        : "=a" (x), "=d" (y), "=&d" (z), "=d" (val)
+        : "d" (rd), "0" (start), "1" ((end-start)/4-1), "d" (wr), "3" (0)
+        : "memory");
+    return val;
+}
+
+/* As march_up(), down from @end. */
+static uint32_t march_down(
+    uint32_t rd, uint32_t wr, volatile uint32_t *start, volatile uint32_t *end)
+{
+    uint32_t x, y, z, val;
+    asm volatile (
+        "1: move.l -(%5),%2; move.l %7,(%5); eor.l %4,%2; or.l %2,%3; "
+        "move.l -(%5),%2; move.l %7,(%5); eor.l %4,%2; or.l %2,%3; "
+        "move.l -(%5),%2; move.l %7,(%5); eor.l %4,%2; or.l %2,%3; "
+        "move.l -(%5),%2; move.l %7,(%5); eor.l %4,%2; or.l %2,%3; "
+        "dbf %6,1b"
+        : "=a" (x), "=d" (y), "=&d" (z), "=d" (val)
+        : "d" (rd), "0" (end), "1" ((end-start)/4-1), "d" (wr), "3" (0)
+        : "memory");
+    return val;
+}
+
 struct test_memory_args {
     /* Testing is split into rounds and subrounds. Each subround covers all 
      * memory before proceeding to the next. Even subrounds fill memory; 
-     * odd subrounds check the preceding fill. */
+     * odd subrounds check the preceding fill. The march (subrounds 10-13)
+     * also reads and writes in its two middle subrounds. */
     unsigned int round, subround;
     /* Memory range being tested within the current subround. */
     uint32_t start, end;
@@ -182,6 +236,25 @@ static uint32_t test_memory_range_strided(
             *q = init;
             *(volatile uint16_t *)(p + shift) = fill;
             break;
+        case SR_MARCH_FILL:
+            *q = MARCH_PAT;
+            break;
+        case SR_MARCH_UP: {
+            uint32_t v = *q;
+            *q = ~MARCH_PAT;
+            a |= v ^ MARCH_PAT;
+            break;
+        }
+        case SR_MARCH_DOWN: {
+            /* Strided: up, as the stride walks ranges upwards. */
+            uint32_t v = *q;
+            *q = MARCH_PAT;
+            a |= v ^ ~MARCH_PAT;
+            break;
+        }
+        case SR_MARCH_CHECK:
+            a |= *q ^ MARCH_PAT;
+            break;
         default:
             a |= *q ^ check;
             break;
@@ -206,20 +279,21 @@ static int test_memory_range(void *_args)
     volatile uint32_t *start = (volatile uint32_t *)((args->start+15) & ~15);
     volatile uint32_t *end = (volatile uint32_t *)(args->end & ~15);
     char *s = (char *)r->s;
+    const char *op;
     uint32_t a = 0, x;
 
     if (start >= end)
         return 0;
 
     r->y++;
+    op = ((args->subround == SR_MARCH_UP) || (args->subround == SR_MARCH_DOWN))
+        ? "March" : !(args->subround & 1) ? "Fill" : "Check";
     if (args->step != MIN_STEP)
         sprintf(s, "%sing 0x%p-0x%p step 0x%x",
-                !(args->subround & 1) ? "Fill" : "Check",
-                (char *)start, (char *)end-1, args->step);
+                op, (char *)start, (char *)end-1, args->step);
     else
         sprintf(s, "%sing 0x%p-0x%p",
-                !(args->subround & 1) ? "Fill" : "Check",
-                (char *)start, (char *)end-1);
+                op, (char *)start, (char *)end-1);
     wait_bos();
     print_line(r);
 
@@ -286,6 +360,19 @@ static int test_memory_range(void *_args)
         break;
     case 9:
         a |= check_pattern(0xffff0000, start, end);
+        break;
+
+    case SR_MARCH_FILL:
+        fill_32(MARCH_PAT, start, end);
+        break;
+    case SR_MARCH_UP:
+        a |= march_up(MARCH_PAT, ~MARCH_PAT, start, end);
+        break;
+    case SR_MARCH_DOWN:
+        a |= march_down(~MARCH_PAT, MARCH_PAT, start, end);
+        break;
+    case SR_MARCH_CHECK:
+        a |= check_pattern(MARCH_PAT, start, end);
         break;
     }
 
@@ -364,7 +451,15 @@ static void print_memory_test_type(struct test_memory_args *args)
         sprintf(s, "Round %u.%u: Checkboard #%u",
                 args->round+1, args->subround/2+1, args->subround/2);
         break;
+    case SR_MARCH_FILL:
+        sprintf(s, "Round %u.%u: March",
+                args->round+1, args->subround/2+1);
+        break;
     }
+
+    /* The two middle march passes read and write: no title, no delay. */
+    if ((args->subround == SR_MARCH_UP) || (args->subround == SR_MARCH_DOWN))
+        return;
 
     if (!(args->subround & 1)) {
         wait_bos();
@@ -396,7 +491,7 @@ static void init_memory_test(struct test_memory_args *args)
 
 static void memory_test_next_subround(struct test_memory_args *args)
 {
-    if (args->subround++ == 9) {
+    if (++args->subround == NR_SUBROUNDS) {
         args->round++;
         args->subround = 0;
         /* Shift tested addresses by one longword each round. */
