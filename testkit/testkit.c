@@ -991,11 +991,28 @@ void print_line(const struct char_row *r)
     assert(m == NULL);
 }
 
+/* Spaces before the right-hand "[ATK version]" label: @max as before, but
+ * fewer for a longer version string (e.g. "1.21-kvnz64.5"), and at least
+ * one, so that the label still ends within the @room columns left for it
+ * on the 66-column text row. */
+static char *version_pad(char *pad, int max, int room)
+{
+    int n = room - (int)strlen(version);
+    if (n > max)
+        n = max;
+    if (n < 1)
+        n = 1;
+    memset(pad, ' ', n);
+    pad[n] = '\0';
+    return pad;
+}
+
 void print_menu_nav_line(void)
 {
-    char s[80];
+    char s[80], pad[16];
     struct char_row r = { .x = 4, .y = 14, .s = s };
-    sprintf(s, "$C main menu$  $E up one menu$%7s[ATK %s]", "", version);
+    sprintf(s, "$C main menu$  $E up one menu$%s[ATK %s]",
+            version_pad(pad, 7, 15), version);
     print_line(&r);
 }
 
@@ -1049,7 +1066,7 @@ static void mainmenu(void)
 
     static uint8_t last_choice;
     uint8_t i;
-    char s[80];
+    char s[80], pad[16];
     struct char_row r = { .x = 0, .y = 0, .s = s };
 
     clear_whole_screen();
@@ -1095,8 +1112,8 @@ redo_hz:
     centre_string(s, 44, '-');
     print_line(&r);
     r.y = 14;
-    sprintf(s, "$H System Reset$     $E Switch to %dHz$%10s[ATK %s]",
-            (vbl_hz == 50) ? 60 : 50, "", version);
+    sprintf(s, "$H System Reset$     $E Switch to %dHz$%s[ATK %s]",
+            (vbl_hz == 50) ? 60 : 50, version_pad(pad, 10, 18), version);
     print_line(&r);
     r.y--;
 
