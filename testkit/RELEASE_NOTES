@@ -3,6 +3,10 @@
 ** Keir Fraser <keir.xen@gmail.com>
 ************************************
 
+** v1.21-kvnz64.5 - 12 December 2026 (kavanoz64 fork, unofficial)
+ - memory: March pass each round (read, then write the same longword)
+   - Finds data bus turnaround faults much sooner (Stefan Skotte)
+
 ** v1.21-kvnz64.4 - 10 December 2026 (kavanoz64 fork, unofficial)
  - video: Extra Half-Brite (EHB) bars & ramps test, with reference row
  - video: AGA 8-bit (256-level) colour ramps test (AGA only)
