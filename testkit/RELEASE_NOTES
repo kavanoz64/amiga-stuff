@@ -3,6 +3,9 @@
 ** Keir Fraser <keir.xen@gmail.com>
 ************************************
 
+** v1.21-kvnz64.6 - 12 December 2026 (kavanoz64 fork, unofficial)
+ - Footer version label no longer wraps for long version strings
+
 ** v1.21-kvnz64.5 - 12 December 2026 (kavanoz64 fork, unofficial)
  - memory: March pass each round (read, then write the same longword)
    - Aimed at data bus turnaround faults (by Stefan Skotte)
