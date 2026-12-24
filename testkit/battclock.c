@@ -407,6 +407,7 @@ static void battclock_set_time(
     char *s = (char *)r->s;
     uint8_t key, held;
     unsigned int i, j;
+    bool_t rclick;
 
     r->x = 10;
     r->y = 7;
@@ -425,7 +426,7 @@ static void battclock_set_time(
     print_line(r);
     r->x -= 9;
     r->y++;
-    sprintf(s, "Hold Shift with F1-F6 to decrease");
+    sprintf(s, "Right-click or Shift+F1-F6 to decrease");
     print_line(r);
     r->y++;
     sprintf(s, "Up/Down select, Left/Right -/+");
@@ -437,6 +438,8 @@ static void battclock_set_time(
     wait_bos();
     print_line(r);
 
+    menu_rclick_enable(1);
+
     for (;;) {
 
         do {
@@ -446,6 +449,10 @@ static void battclock_set_time(
 
             if (do_exit || (key == K_ESC))
                 goto out;
+
+            /* Right-click: same as Shift + F-key. */
+            rclick = !!(key & K_RCLICK);
+            key &= ~K_RCLICK;
         } while (((key < K_F1) || (key > K_F6))
                  && (key != K_LEFT) && (key != K_RIGHT));
 
@@ -459,8 +466,9 @@ static void battclock_set_time(
 
         i = 0;
         do {
-            /* Left: down, Right: up. F-keys: down if Shift (either) held. */
-            bool_t dec = (held == K_LEFT) || ((held != K_RIGHT)
+            /* Left: down, Right: up. F-keys: down if Shift (either) held.
+             * Mouse: left button up, right button down. */
+            bool_t dec = rclick || (held == K_LEFT) || ((held != K_RIGHT)
                 && (key_pressed[0x60] || key_pressed[0x61]));
             switch (key) {
             case K_F1: /* Month */
@@ -496,6 +504,7 @@ static void battclock_set_time(
     }
 
 out:
+    menu_rclick_enable(0);
     clear_text_rows(7, 6);
 }
 

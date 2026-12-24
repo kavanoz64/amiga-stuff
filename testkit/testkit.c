@@ -219,6 +219,7 @@ static volatile uint8_t sel_key;     /* selected option's key, 0 = top */
 static volatile uint8_t menu_nav_columns;
 static volatile uint8_t mouse_mode;  /* highlight follows mouse pointer */
 static volatile uint8_t mouse_resync; /* ignore movement before new screen */
+static volatile uint8_t rclick_enable; /* right-clicks emit keycodes */
 static volatile uint8_t act_pending; /* F-key pressed, for selection memory */
 
 /* Selection memory. Screens are identified by a hash of their title (the
@@ -1384,6 +1385,16 @@ uint8_t menu_selected_key(void)
     return m ? m->c : 0;
 }
 
+/* Right mouse buttons (POTINP, active low): controller ports 1 and 2. */
+#define POT_RMB 0x4400
+
+void menu_rclick_enable(bool_t enable)
+{
+    if (enable)
+        cust->potgo = 0xff00; /* drive pot lines high so they can be read */
+    rclick_enable = enable;
+}
+
 /* Menu item on the same row as @c, in the nearest column to its right
  * (@left=0) or left (@left=1). NULL at the edge: no wrapping. */
 static struct menu_option *column_option(const struct menu_option *c,
@@ -1422,9 +1433,10 @@ static struct menu_option *step_key_option(uint8_t c, bool_t up)
 static void c_SOFT_IRQ(struct c_exception_frame *frame)
 {
     static uint16_t prev_ciaapra, prev_mouse_x, prev_mouse_y;
+    static uint16_t prev_rmb; /* released right buttons */
     static uint8_t held_key;
     static unsigned int repeat_at;
-    uint16_t ciaapra, i, x, y;
+    uint16_t ciaapra, rmb, i, x, y;
     struct menu_option *am, *m, *mm, *km;
     uint8_t nav;
 
@@ -1566,6 +1578,18 @@ static void c_SOFT_IRQ(struct c_exception_frame *frame)
             do_cancel = 1;
     }
     prev_ciaapra = ciaapra;
+
+    /* Right button first pressed on an F-key option, if the screen wants it.
+     * While disabled the buttons count as held, so that a button already down
+     * when the screen enables this is ignored until released. */
+    rmb = rclick_enable ? cust->potinp & POT_RMB : 0;
+    if ((~rmb & prev_rmb) && (mm != NULL) && is_nav(mm)) {
+        mouse_mode = 1;
+        sel_key = mm->c;
+        note_activation(mm->c);
+        keycode_buffer = mm->c | K_RCLICK;
+    }
+    prev_rmb = rmb;
 
     /* Perform an asynchronous function cancellation if so instructed. */
     if (do_cancel)

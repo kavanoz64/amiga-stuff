@@ -99,6 +99,10 @@ extern volatile uint8_t key_pressed[128];
 extern volatile uint8_t menu_nav_disable;
 /* Key of the highlighted menu item (keyboard or mouse), or 0. */
 uint8_t menu_selected_key(void);
+/* Right-clicks on menu items emit the item's keycode | K_RCLICK. Off by
+ * default: a screen must enable this, and disable it again on exit. */
+void menu_rclick_enable(bool_t enable);
+#define K_RCLICK 0x80
 #define K_UP    0x4c
 #define K_DOWN  0x4d
 #define K_RIGHT 0x4e
